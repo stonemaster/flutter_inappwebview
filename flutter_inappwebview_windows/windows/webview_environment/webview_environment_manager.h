@@ -2,8 +2,10 @@
 #define FLUTTER_INAPPWEBVIEW_PLUGIN_WEBVIEW_ENVIRONMENT_MANAGER_H_
 
 #include <flutter/method_channel.h>
+#include <functional>
 #include <map>
 #include <string>
+#include <vector>
 #include <winrt/base.h>
 
 #include "../flutter_inappwebview_windows_plugin.h"
@@ -39,8 +41,29 @@ namespace flutter_inappwebview_plugin
     static std::optional<int> compareBrowserVersions(std::string version1, std::string version2);
   private:
     std::unique_ptr<WebViewEnvironment> defaultEnvironment_;
+    // Proxy args (--proxy-server/--proxy-bypass-list, from ProxyManager) the
+    // cached default environment was created with. WebView2 browser arguments
+    // are fixed for the lifetime of the browser process, so when ProxyManager's
+    // args change (e.g. setProxyOverride for the VPN tunnel) the cached
+    // environment is stale and must be dropped; see
+    // createOrGetDefaultWebViewEnvironment. Only set once the environment's
+    // asynchronous creation has completed (it doubles as the "not in flight"
+    // marker).
+    std::optional<std::string> defaultEnvironmentProxyArgs_;
+    // Whether the default environment's asynchronous creation is currently
+    // running. Concurrent callers are parked in
+    // pendingDefaultEnvironmentCallbacks_ instead of racing another creation
+    // (dropping an in-flight environment would fire its OS completion
+    // callback on a destroyed object).
+    bool defaultEnvironmentCreationInProgress_ = false;
+    std::vector<std::function<void(WebViewEnvironment*)>>
+      pendingDefaultEnvironmentCallbacks_;
     WNDCLASS windowClass_ = {};
     HWND hwnd_ = nullptr;
+
+    // Comparable snapshot of the proxy args currently stored in ProxyManager
+    // (empty when no proxy override is set).
+    std::string currentProxyArgsSnapshot() const;
   };
 }
 #endif //FLUTTER_INAPPWEBVIEW_PLUGIN_WEBVIEW_ENVIRONMENT_MANAGER_H_

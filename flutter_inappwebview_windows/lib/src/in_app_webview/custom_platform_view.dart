@@ -162,7 +162,11 @@ class CustomPlatformViewController
 
   @override
   Future<void> dispose() async {
-    await _creatingCompleter.future;
+    // A failed creation completed the future with an error — swallow it here,
+    // otherwise the error escapes dispose() as an unhandled async error.
+    await _creatingCompleter.future.catchError((Object e) {
+      // Creation failed; nothing to clean up on the native side.
+    });
     if (!_isDisposed) {
       _isDisposed = true;
       await _eventStreamSubscription?.cancel();
@@ -323,7 +327,15 @@ class _CustomPlatformViewState extends State<CustomPlatformView>
         setState(() {});
       },
       arguments: widget.creationParams,
-    );
+      // The creation future MUST complete even on failure: dispose() awaits
+      // it, so an uncompleted future would hang the State's disposal
+      // forever (observed as PlatformException("Cannot create the
+      // InAppWebView instance!") leaving a dead widget behind).
+    ).catchError((Object e) {
+      if (!_controller._creatingCompleter.isCompleted) {
+        _controller._creatingCompleter.completeError(e);
+      }
+    });
 
     _listener = AppLifecycleListener(
       onStateChange: (state) {

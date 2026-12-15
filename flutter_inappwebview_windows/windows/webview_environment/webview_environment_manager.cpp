@@ -3,6 +3,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include "../in_app_webview/in_app_webview_settings.h"
+#include "../proxy_manager.h"
 #include "../utils/flutter.h"
 #include "../utils/log.h"
 #include "../utils/string.h"
@@ -74,26 +75,87 @@ namespace flutter_inappwebview_plugin
     webViewEnvironments.insert({ id, std::move(webViewEnvironment) });
   }
 
+  std::string WebViewEnvironmentManager::currentProxyArgsSnapshot() const
+  {
+    if (!plugin || !plugin->proxyManager) {
+      return "";
+    }
+    std::string snapshot;
+    auto proxyServer = plugin->proxyManager->getProxyServerArg();
+    if (proxyServer.has_value()) {
+      snapshot += *proxyServer;
+    }
+    snapshot += "|";
+    auto proxyBypass = plugin->proxyManager->getProxyBypassListArg();
+    if (proxyBypass.has_value()) {
+      snapshot += *proxyBypass;
+    }
+    return snapshot;
+  }
+
   void WebViewEnvironmentManager::createOrGetDefaultWebViewEnvironment(const std::function<void(WebViewEnvironment*)> completionHandler)
   {
-    if (defaultEnvironment_) {
+    auto currentProxyArgs = currentProxyArgsSnapshot();
+    if (defaultEnvironmentCreationInProgress_) {
+      // A default environment is already being created (concurrent webview
+      // creations, e.g. all tabs resuming after the proxy rebuild). Park the
+      // caller on that completion instead of racing another creation — and
+      // never drop the in-flight environment: WebViewEnvironment::create
+      // registers OS completion callbacks capturing `this`, so destroying
+      // the object mid-flight is a use-after-free.
       if (completionHandler) {
-        completionHandler(defaultEnvironment_.get());
+        pendingDefaultEnvironmentCallbacks_.push_back(completionHandler);
       }
       return;
     }
-
-    defaultEnvironment_ = std::make_unique<WebViewEnvironment>(plugin, "-1");
-    defaultEnvironment_->create(nullptr, [this, completionHandler](HRESULT errorCode)
-      {
-        if (succeededOrLog(errorCode)) {
-          if (completionHandler) {
-            completionHandler(defaultEnvironment_.get());
-          }
+    if (defaultEnvironment_) {
+      if (defaultEnvironmentProxyArgs_ == currentProxyArgs) {
+        if (completionHandler) {
+          completionHandler(defaultEnvironment_.get());
         }
-        else if (completionHandler) {
-          defaultEnvironment_ = nullptr;
-          completionHandler(nullptr);
+        return;
+      }
+      // Proxy args changed since the cached environment was created (e.g.
+      // setProxyOverride for the VPN tunnel). The --proxy-server browser
+      // argument is fixed for the lifetime of the WebView2 browser process,
+      // so the cached environment can never pick the new args up: drop it
+      // and let the environment created below (or by a later webview
+      // creation) carry the new args. Note that creating an environment with
+      // different args fails with HRESULT_FROM_WIN32(ERROR_INVALID_STATE)
+      // (0x8007139F) while the old browser process is still running, so
+      // callers must close their webviews first (see the app's Windows proxy
+      // rebuild) and may need to retry. We deliberately fail closed instead
+      // of serving the stale (unproxied) environment.
+      // Safe to drop here: the args snapshot is only set once the creation
+      // completed, so an in-flight environment never reaches this branch.
+      debugLog("default WebViewEnvironment is stale (proxy args changed), recreating");
+      defaultEnvironment_.reset();
+      defaultEnvironmentProxyArgs_.reset();
+    }
+
+    defaultEnvironmentCreationInProgress_ = true;
+    if (completionHandler) {
+      pendingDefaultEnvironmentCallbacks_.push_back(completionHandler);
+    }
+    defaultEnvironment_ = std::make_unique<WebViewEnvironment>(plugin, "-1");
+    defaultEnvironment_->create(nullptr, [this, currentProxyArgs](HRESULT errorCode)
+      {
+        defaultEnvironmentCreationInProgress_ = false;
+        auto environment = SUCCEEDED(errorCode) ? defaultEnvironment_.get() : nullptr;
+        if (SUCCEEDED(errorCode)) {
+          defaultEnvironmentProxyArgs_ = currentProxyArgs;
+        }
+        else {
+          failedAndLog(errorCode);
+          defaultEnvironment_.reset();
+          defaultEnvironmentProxyArgs_.reset();
+        }
+        auto callbacks = std::move(pendingDefaultEnvironmentCallbacks_);
+        pendingDefaultEnvironmentCallbacks_.clear();
+        for (const auto& callback : callbacks) {
+          if (callback) {
+            callback(environment);
+          }
         }
       });
   }
