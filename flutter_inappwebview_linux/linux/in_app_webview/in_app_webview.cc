@@ -2564,6 +2564,24 @@ bool InAppWebView::restoreState(const std::vector<uint8_t>& stateData) {
   webkit_web_view_restore_session_state(webview_, session_state);
   webkit_web_view_session_state_unref(session_state);
 
+  // restore_session_state only rebuilds the back/forward list — it never
+  // loads or redisplays the current page (WPE WebKit semantics). Returning
+  // `true` here without navigating would leave a freshly created webview
+  // (which has no initial URL when the caller relies on state restore,
+  // e.g. the browser app's tab restore) sitting on about:blank while the
+  // caller believes the restore succeeded and skips its loadUrl fallback.
+  // Navigate to the restored current item so the page actually loads.
+  // If the state carries no current item we report failure so callers can
+  // fall back to an explicit loadUrl.
+  WebKitBackForwardList* bfList = webkit_web_view_get_back_forward_list(webview_);
+  WebKitBackForwardListItem* currentItem =
+      bfList ? webkit_back_forward_list_get_current_item(bfList) : nullptr;
+  if (currentItem == nullptr) {
+    return false;
+  }
+
+  webkit_web_view_go_to_back_forward_list_item(webview_, currentItem);
+
   return true;
 }
 
