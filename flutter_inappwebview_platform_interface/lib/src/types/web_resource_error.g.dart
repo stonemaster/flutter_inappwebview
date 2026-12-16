@@ -24,14 +24,19 @@ class WebResourceError {
       return null;
     }
     final instance = WebResourceError(
-      description: map['description'],
-      type: switch (enumMethod ?? EnumMethod.nativeValue) {
-        EnumMethod.nativeValue => WebResourceErrorType.fromNativeValue(
-          map['type'],
-        ),
-        EnumMethod.value => WebResourceErrorType.fromValue(map['type']),
-        EnumMethod.name => WebResourceErrorType.byName(map['type']),
-      }!,
+      description: map['description'] ?? '',
+      // Fallback to UNKNOWN instead of crashing on `!`: native platforms may
+      // send error codes that are not registered in WebResourceErrorType
+      // (e.g. raw GError codes on Linux).
+      type:
+          (switch (enumMethod ?? EnumMethod.nativeValue) {
+            EnumMethod.nativeValue => WebResourceErrorType.fromNativeValue(
+              map['type'],
+            ),
+            EnumMethod.value => WebResourceErrorType.fromValue(map['type']),
+            EnumMethod.name => WebResourceErrorType.byName(map['type']),
+          }) ??
+          WebResourceErrorType.UNKNOWN,
     );
     return instance;
   }
