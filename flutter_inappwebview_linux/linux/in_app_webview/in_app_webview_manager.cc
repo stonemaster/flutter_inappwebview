@@ -355,6 +355,17 @@ CustomPlatformView* InAppWebViewManager::GetKeepAliveWebView(const std::string& 
   return nullptr;
 }
 
+CustomPlatformView* InAppWebViewManager::GetActiveKeepAliveWebView(
+    const std::string& keepAliveId) const {
+  if (keepAliveId.empty()) return nullptr;
+  for (const auto& pair : platform_views_) {
+    if (pair.second && pair.second->keep_alive_id() == keepAliveId) {
+      return pair.second.get();
+    }
+  }
+  return nullptr;
+}
+
 std::unique_ptr<CustomPlatformView> InAppWebViewManager::TakeKeepAliveWebView(const std::string& keepAliveId) {
   auto it = keepAliveWebViews_.find(keepAliveId);
   if (it != keepAliveWebViews_.end()) {

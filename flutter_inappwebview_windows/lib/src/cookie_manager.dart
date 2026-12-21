@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart';
 
+import 'in_app_webview/in_app_webview_controller.dart';
 import 'webview_environment/webview_environment.dart';
 
 /// Object specifying creation parameters for creating a [WindowsCookieManager].
@@ -136,6 +137,13 @@ class WindowsCookieManager extends PlatformCookieManager
   }) async {
     assert(url.toString().isNotEmpty);
 
+    if (webViewController != null &&
+        (webViewController is! WindowsInAppWebViewController ||
+            webViewController.isDisposed ||
+            webViewController.id == null)) {
+      return [];
+    }
+
     List<Cookie> cookies = [];
 
     Map<String, dynamic> args = <String, dynamic>{};
@@ -179,6 +187,13 @@ class WindowsCookieManager extends PlatformCookieManager
   }) async {
     assert(url.toString().isNotEmpty);
     assert(name.isNotEmpty);
+
+    if (webViewController != null &&
+        (webViewController is! WindowsInAppWebViewController ||
+            webViewController.isDisposed ||
+            webViewController.id == null)) {
+      return null;
+    }
 
     Map<String, dynamic> args = <String, dynamic>{};
     args.putIfAbsent('url', () => url.toString());

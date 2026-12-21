@@ -61,8 +61,10 @@ class CookieManager : public ChannelDelegate {
   void setCookie(const std::string& url, const Cookie& cookie, std::function<void(bool)> callback);
 
   void getCookies(const std::string& url, std::function<void(std::vector<Cookie>)> callback);
+  void getCookies(const std::string& url, WebKitCookieManager* manager,
+                  std::function<void(std::vector<Cookie>)> callback);
 
-  void getCookie(const std::string& url, const std::string& name,
+  void getCookie(const std::string& url, const std::string& name, WebKitCookieManager* manager,
                  std::function<void(std::optional<Cookie>)> callback);
 
   void deleteCookie(const std::string& url, const std::string& name, const std::string& domain,
@@ -80,6 +82,7 @@ class CookieManager : public ChannelDelegate {
   WebKitCookieManager* cookie_manager_;
 
   WebKitCookieManager* getCookieManager();
+  WebKitCookieManager* getCookieManagerForArgs(FlValue* args);
 };
 
 }  // namespace flutter_inappwebview_plugin

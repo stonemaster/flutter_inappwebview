@@ -43,6 +43,7 @@ class InAppWebViewManager {
   void StoreKeepAliveWebView(const std::string& keepAliveId, std::unique_ptr<CustomPlatformView> view);
   // Get a keep-alive WebView by its ID (returns nullptr if not found)
   CustomPlatformView* GetKeepAliveWebView(const std::string& keepAliveId) const;
+  CustomPlatformView* GetActiveKeepAliveWebView(const std::string& keepAliveId) const;
   // Take ownership of a keep-alive WebView (removes from map and returns)
   std::unique_ptr<CustomPlatformView> TakeKeepAliveWebView(const std::string& keepAliveId);
   // Dispose a keep-alive WebView by its ID

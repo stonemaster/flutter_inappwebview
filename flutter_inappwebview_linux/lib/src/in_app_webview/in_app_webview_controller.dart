@@ -46,6 +46,8 @@ class LinuxInAppWebViewControllerCreationParams
 /// can be obtained by setting the [InAppWebView.onWebViewCreated] callback.
 class LinuxInAppWebViewController extends PlatformInAppWebViewController
     with ChannelController {
+  bool _isDisposed = false;
+  bool get isDisposed => _isDisposed;
   static final MethodChannel _staticChannel = IN_APP_WEBVIEW_STATIC_CHANNEL;
 
   // List of properties to be saved and restored for keep alive feature
@@ -2341,6 +2343,7 @@ class LinuxInAppWebViewController extends PlatformInAppWebViewController
 
   @override
   void dispose({bool isKeepAlive = false}) {
+    _isDisposed = true;
     if (!isKeepAlive) {
       for (final webMessageListener in _webMessageListeners) {
         webMessageListener.dispose();

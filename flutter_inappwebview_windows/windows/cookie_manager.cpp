@@ -48,6 +48,18 @@ namespace flutter_inappwebview_plugin
     }
 
     auto result_ = std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>(std::move(result));
+    if (string_equals(methodName, "getCookies") &&
+        fl_map_contains_not_null(arguments, "webViewId")) {
+      if (!webView || !webView->webView) {
+        result_->Success(flutter::EncodableList{});
+        return;
+      }
+      auto url = get_fl_map_value<std::string>(arguments, "url");
+      getCookies(nullptr, webView, url, [result_](const flutter::EncodableList& cookies) {
+        result_->Success(cookies);
+      });
+      return;
+    }
     auto callback = [this, result_, methodName, arguments, webView](WebViewEnvironment* webViewEnvironment)
       {
         if (!webViewEnvironment) {

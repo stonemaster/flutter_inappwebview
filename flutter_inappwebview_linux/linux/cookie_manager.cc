@@ -5,6 +5,8 @@
 #include <ctime>
 
 #include "plugin_instance.h"
+#include "in_app_webview/in_app_webview_manager.h"
+#include "headless_in_app_webview/headless_in_app_webview_manager.h"
 #include "utils/flutter.h"
 #include "utils/log.h"
 
@@ -174,6 +176,34 @@ WebKitCookieManager* CookieManager::getCookieManager() {
   return cookie_manager_;
 }
 
+WebKitCookieManager* CookieManager::getCookieManagerForArgs(FlValue* args) {
+  FlValue* id = fl_value_lookup_string(args, "webViewId");
+  if (id == nullptr) return getCookieManager();
+
+  InAppWebView* webview = nullptr;
+  auto* views = plugin_ ? plugin_->inAppWebViewManager : nullptr;
+  if (fl_value_get_type(id) == FL_VALUE_TYPE_INT && views) {
+    auto* view = views->GetPlatformView(fl_value_get_int(id));
+    if (view) webview = view->webview();
+  } else if (fl_value_get_type(id) == FL_VALUE_TYPE_STRING) {
+    std::string stringId = fl_value_get_string(id);
+    if (stringId.empty()) return nullptr;
+    if (views) {
+      auto* view = views->GetActiveKeepAliveWebView(stringId);
+      if (!view) view = views->GetKeepAliveWebView(stringId);
+      if (view) webview = view->webview();
+    }
+    if (!webview && plugin_ && plugin_->headlessInAppWebViewManager) {
+      auto* view = plugin_->headlessInAppWebViewManager->GetHeadlessWebView(stringId);
+      if (view) webview = view->webview();
+    }
+  }
+  WebKitWebView* nativeView = webview ? webview->webview() : nullptr;
+  WebKitNetworkSession* session =
+      nativeView ? webkit_web_view_get_network_session(nativeView) : nullptr;
+  return session ? webkit_network_session_get_cookie_manager(session) : nullptr;
+}
+
 void CookieManager::HandleMethodCall(FlMethodCall* method_call) {
   const gchar* method = fl_method_call_get_name(method_call);
   FlValue* args = fl_method_call_get_args(method_call);
@@ -203,7 +233,7 @@ void CookieManager::HandleMethodCall(FlMethodCall* method_call) {
     }
 
     g_object_ref(method_call);
-    getCookies(url, [method_call](std::vector<Cookie> cookies) {
+    getCookies(url, getCookieManagerForArgs(args), [method_call](std::vector<Cookie> cookies) {
       g_autoptr(FlValue) result = fl_value_new_list();
       for (const auto& cookie : cookies) {
         fl_value_append_take(result, cookie.toFlValue());
@@ -221,7 +251,7 @@ void CookieManager::HandleMethodCall(FlMethodCall* method_call) {
     }
 
     g_object_ref(method_call);
-    getCookie(url, name, [method_call](std::optional<Cookie> cookie) {
+    getCookie(url, name, getCookieManagerForArgs(args), [method_call](std::optional<Cookie> cookie) {
       if (cookie.has_value()) {
         fl_method_call_respond_success(method_call, cookie.value().toFlValue(), nullptr);
       } else {
@@ -313,7 +343,11 @@ void CookieManager::setCookie(const std::string& url, const Cookie& cookie,
 
 void CookieManager::getCookies(const std::string& url,
                                std::function<void(std::vector<Cookie>)> callback) {
-  WebKitCookieManager* manager = getCookieManager();
+  getCookies(url, getCookieManager(), std::move(callback));
+}
+
+void CookieManager::getCookies(const std::string& url, WebKitCookieManager* manager,
+                               std::function<void(std::vector<Cookie>)> callback) {
   if (manager == nullptr) {
     callback({});
     return;
@@ -351,8 +385,9 @@ void CookieManager::getCookies(const std::string& url,
 }
 
 void CookieManager::getCookie(const std::string& url, const std::string& name,
+                              WebKitCookieManager* manager,
                               std::function<void(std::optional<Cookie>)> callback) {
-  getCookies(url, [name, callback = std::move(callback)](std::vector<Cookie> cookies) {
+  getCookies(url, manager, [name, callback = std::move(callback)](std::vector<Cookie> cookies) {
     for (const auto& cookie : cookies) {
       if (cookie.name == name) {
         callback(cookie);

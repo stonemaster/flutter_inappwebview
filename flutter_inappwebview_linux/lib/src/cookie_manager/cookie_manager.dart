@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart';
 
+import '../in_app_webview/in_app_webview_controller.dart';
+
 /// Object specifying creation parameters for creating a [LinuxCookieManager].
 ///
 /// When adding additional fields make sure they can be null or have a default
@@ -44,6 +46,11 @@ class LinuxCookieManager extends PlatformCookieManager {
 
   /// Creates and returns a new [LinuxCookieManager] for static methods.
   factory LinuxCookieManager.static() => _instance;
+
+  dynamic _webViewId(PlatformInAppWebViewController controller) =>
+      controller is LinuxInAppWebViewController && !controller.isDisposed
+      ? controller.getViewId()
+      : null;
 
   @override
   Future<bool> setCookie({
@@ -90,6 +97,8 @@ class LinuxCookieManager extends PlatformCookieManager {
   }) async {
     final result = await _channel.invokeMethod<List<dynamic>>('getCookies', {
       'url': url.toString(),
+      if (webViewController != null)
+        'webViewId': _webViewId(webViewController),
     });
 
     if (result == null) {
@@ -112,7 +121,12 @@ class LinuxCookieManager extends PlatformCookieManager {
   }) async {
     final result = await _channel.invokeMethod<Map<dynamic, dynamic>?>(
       'getCookie',
-      {'url': url.toString(), 'name': name},
+      {
+        'url': url.toString(),
+        'name': name,
+        if (webViewController != null)
+          'webViewId': _webViewId(webViewController),
+      },
     );
 
     if (result == null) {

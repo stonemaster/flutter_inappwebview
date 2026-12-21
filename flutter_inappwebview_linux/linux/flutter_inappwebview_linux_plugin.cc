@@ -9,6 +9,7 @@
 
 #include <cstring>
 #include <memory>
+#include <mutex>
 
 #include "cookie_manager.h"
 #include "credential_database.h"
@@ -74,12 +75,39 @@ static void flutter_inappwebview_linux_plugin_init(FlutterInappwebviewLinuxPlugi
   // Note: in_app_webview_manager is initialized by its default constructor
 }
 
+// WPE's default session persists website data, but its cookie jar is in-memory
+// until a backing file is selected. Configure it before the first navigation,
+// never on the ephemeral sessions created for incognito views.
+static void configure_cookie_storage() {
+  auto* session = webkit_network_session_get_default();
+  if (!session || webkit_network_session_is_ephemeral(session)) return;
+
+  auto* data = webkit_network_session_get_website_data_manager(session);
+  const char* base = webkit_website_data_manager_get_base_data_directory(data);
+  if (!base || !g_path_is_absolute(base)) {
+    g_warning("No WebKit data directory; cookies will be session-only");
+    return;
+  }
+  g_autofree gchar* directory = g_build_filename(base, "cookies", nullptr);
+  if (g_mkdir_with_parents(directory, 0700) != 0) {
+    g_warning("Cannot create WebKit cookie directory; cookies will be session-only");
+    return;
+  }
+  g_autofree gchar* file = g_build_filename(directory, "cookies.sqlite", nullptr);
+  webkit_cookie_manager_set_persistent_storage(
+      webkit_network_session_get_cookie_manager(session), file,
+      WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+}
+
 void flutter_inappwebview_linux_plugin_register_with_registrar(FlPluginRegistrar* registrar) {
   // === CRITICAL: Check for VM/problematic GPU BEFORE any WebKit initialization ===
   // This must happen before any WPEDisplay is created, because WebKit's WebProcess
   // inherits environment variables at spawn time. Setting LIBGL_ALWAYS_SOFTWARE
   // after WebProcess starts has no effect.
   flutter_inappwebview_plugin::ApplySoftwareRenderingIfNeeded();
+  // The default session is shared by every Flutter engine in the process.
+  static std::once_flag cookie_storage;
+  std::call_once(cookie_storage, configure_cookie_storage);
 
   FlutterInappwebviewLinuxPlugin* plugin = FLUTTER_INAPPWEBVIEW_LINUX_PLUGIN(
       g_object_new(flutter_inappwebview_linux_plugin_get_type(), nullptr));

@@ -3495,8 +3495,13 @@ class WindowsInAppWebViewController extends PlatformInAppWebViewController
     return id;
   }
 
+  bool _isDisposed = false;
+
+  bool get isDisposed => _isDisposed;
+
   @override
   void dispose({bool isKeepAlive = false}) {
+    _isDisposed = true;
     disposeChannel(removeMethodCallHandler: !isKeepAlive);
     _inAppBrowser = null;
     webStorage.dispose();

@@ -106,10 +106,15 @@ namespace flutter_inappwebview_plugin
         wil::com_ptr<ICoreWebView2Environment3> webViewEnv3;
         wil::com_ptr<ICoreWebView2Environment10> webViewEnv10;
         wil::com_ptr<ICoreWebView2ControllerOptions> options;
-        if (initialSettings && succeededOrLog(env->QueryInterface(IID_PPV_ARGS(&webViewEnv10))) && succeededOrLog(webViewEnv10->CreateCoreWebView2ControllerOptions(&options))) {
-          options->put_IsInPrivateModeEnabled(initialSettings->incognito);
-        }
-        else {
+        const bool optionsConfigured = initialSettings &&
+          succeededOrLog(env->QueryInterface(IID_PPV_ARGS(&webViewEnv10))) &&
+          succeededOrLog(webViewEnv10->CreateCoreWebView2ControllerOptions(&options)) &&
+          options && succeededOrLog(options->put_IsInPrivateModeEnabled(initialSettings->incognito));
+        if (!optionsConfigured) {
+          if (initialSettings && initialSettings->incognito) {
+            completionHandler(nullptr, nullptr, nullptr);
+            return E_FAIL;
+          }
           webViewEnv10 = nullptr;
           options = nullptr;
           failedLog(env->QueryInterface(IID_PPV_ARGS(&webViewEnv3)));
