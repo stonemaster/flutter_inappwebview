@@ -11,7 +11,7 @@ void shouldInterceptRequest() {
       "https://code.jquery.com/jquery-3.3.1.min.js",
       "https://via.placeholder.com/100x50",
     ];
-    List<String> resourceLoaded = [];
+    final mainFrameByUrl = <String, bool?>{};
 
     final Completer<InAppWebViewController> controllerCompleter =
         Completer<InAppWebViewController>();
@@ -47,8 +47,9 @@ void shouldInterceptRequest() {
             pageLoaded.complete();
           },
           shouldInterceptRequest: (controller, request) async {
-            resourceLoaded.add(request.url.toString());
-            if (resourceLoaded.length == resourceList.length) {
+            mainFrameByUrl[request.url.toString()] = request.isForMainFrame;
+            if (!loadedResourceCompleter.isCompleted &&
+                resourceList.every(mainFrameByUrl.containsKey)) {
               loadedResourceCompleter.complete();
             }
             return null;
@@ -59,6 +60,8 @@ void shouldInterceptRequest() {
 
     await pageLoaded.future;
     await loadedResourceCompleter.future;
-    expect(resourceLoaded, containsAll(resourceList));
+    for (final url in resourceList) {
+      expect(mainFrameByUrl[url], isFalse, reason: url);
+    }
   }, skip: shouldSkip);
 }

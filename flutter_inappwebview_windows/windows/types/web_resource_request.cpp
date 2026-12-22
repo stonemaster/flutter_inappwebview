@@ -1,6 +1,7 @@
 #include "../utils/flutter.h"
 #include "../utils/log.h"
 #include "web_resource_request.h"
+#include <string_view>
 
 namespace flutter_inappwebview_plugin
 {
@@ -16,7 +17,8 @@ namespace flutter_inappwebview_plugin
       get_optional_fl_map_value<bool>(map, "isForMainFrame"))
   {}
 
-  WebResourceRequest::WebResourceRequest(wil::com_ptr<ICoreWebView2WebResourceRequest> webResourceRequest)
+  WebResourceRequest::WebResourceRequest(wil::com_ptr<ICoreWebView2WebResourceRequest> webResourceRequest,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT context)
   {
     wil::unique_cotaskmem_string uri;
     url = SUCCEEDED(webResourceRequest->get_Uri(&uri)) ? wide_to_utf8(uri.get()) : std::optional<std::string>{};
@@ -26,7 +28,19 @@ namespace flutter_inappwebview_plugin
 
     // Get the headers
     wil::com_ptr<ICoreWebView2HttpRequestHeaders> requestHeaders;
+    // DOCUMENT includes subframes. Protect ambiguous navigations when
+    // WebView2 doesn't supply a context or a fetch destination.
+    isForMainFrame = context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT ||
+      context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
     if (SUCCEEDED(webResourceRequest->get_Headers(&requestHeaders))) {
+      if (isForMainFrame.value()) {
+        wil::unique_cotaskmem_string dest;
+        if (SUCCEEDED(requestHeaders->GetHeader(L"Sec-Fetch-Dest", &dest)) && dest) {
+          const std::wstring_view destination(dest.get());
+          isForMainFrame = destination != L"iframe" && destination != L"frame";
+        }
+      }
+
       std::map<std::string, std::string> headersMap;
       wil::com_ptr<ICoreWebView2HttpHeadersCollectionIterator> iterator;
       if (SUCCEEDED(requestHeaders->GetIterator(&iterator))) {
@@ -43,8 +57,6 @@ namespace flutter_inappwebview_plugin
         }
       }
     }
-
-    isForMainFrame = true;
   }
 
   flutter::EncodableMap WebResourceRequest::toEncodableMap() const

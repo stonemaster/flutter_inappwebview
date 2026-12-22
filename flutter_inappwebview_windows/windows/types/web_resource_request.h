@@ -19,7 +19,8 @@ namespace flutter_inappwebview_plugin
     WebResourceRequest(const std::optional<std::string>& url, const std::optional<std::string>& method,
       const std::optional<std::map<std::string, std::string>>& headers, const std::optional<bool>& isForMainFrame);
     WebResourceRequest(const flutter::EncodableMap& map);
-    WebResourceRequest(wil::com_ptr<ICoreWebView2WebResourceRequest> webResourceRequest);
+    WebResourceRequest(wil::com_ptr<ICoreWebView2WebResourceRequest> webResourceRequest,
+      COREWEBVIEW2_WEB_RESOURCE_CONTEXT context);
     ~WebResourceRequest() = default;
 
     flutter::EncodableMap toEncodableMap() const;

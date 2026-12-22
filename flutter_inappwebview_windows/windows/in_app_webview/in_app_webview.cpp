@@ -960,7 +960,11 @@ namespace flutter_inappwebview_plugin
           wil::com_ptr<ICoreWebView2Deferral> deferral;
           wil::com_ptr<ICoreWebView2WebResourceRequest> webResourceRequest;
           if (channelDelegate && succeededOrLog(args->get_Request(&webResourceRequest)) && succeededOrLog(args->GetDeferral(&deferral))) {
-            auto request = std::make_shared<WebResourceRequest>(webResourceRequest);
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT context;
+            if (FAILED(args->get_ResourceContext(&context))) {
+              context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+            }
+            auto request = std::make_shared<WebResourceRequest>(webResourceRequest, context);
 
             // The add_WebResourceRequested event is by default raised for file, http, and https URI schemes.
             // This is also raised for registered custom URI schemes.
