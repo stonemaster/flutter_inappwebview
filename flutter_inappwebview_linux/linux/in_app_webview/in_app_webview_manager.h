@@ -18,6 +18,7 @@
 namespace flutter_inappwebview_plugin {
 
 class PluginInstance;
+class SharedContentFilters;
 
 class InAppWebViewManager {
  public:
@@ -48,6 +49,7 @@ class InAppWebViewManager {
   std::unique_ptr<CustomPlatformView> TakeKeepAliveWebView(const std::string& keepAliveId);
   // Dispose a keep-alive WebView by its ID
   void DisposeKeepAlive(const std::string& keepAliveId);
+  void RegisterSharedContentManager(WebKitUserContentManager* manager);
 
  private:
   PluginInstance* plugin_ = nullptr;
@@ -57,6 +59,7 @@ class InAppWebViewManager {
   FlMethodChannel* method_channel_ = nullptr;
   FlTextureRegistrar* texture_registrar_ = nullptr;
   FlBinaryMessenger* messenger_ = nullptr;
+  std::shared_ptr<SharedContentFilters> shared_content_filters_;
 
   // Map of texture id to CustomPlatformView instance
   std::map<int64_t, std::unique_ptr<CustomPlatformView>> platform_views_;

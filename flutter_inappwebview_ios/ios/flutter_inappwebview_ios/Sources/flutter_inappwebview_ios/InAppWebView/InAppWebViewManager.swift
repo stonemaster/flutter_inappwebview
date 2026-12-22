@@ -14,6 +14,12 @@ public class InAppWebViewManager: ChannelDelegate {
     var plugin: InAppWebViewFlutterPlugin?
     var webViewForUserAgent: WKWebView?
     var defaultUserAgent: String?
+    private var sharedGeneration = 0
+    private var sharedDisposed = false
+    private var sharedBusy = false
+    private var sharedRequests: [(Int, [String], FlutterResult)] = []
+    private var sharedLists: [WKContentRuleList] = []
+    private let sharedControllers = NSHashTable<WKUserContentController>.weakObjects()
     
     var keepAliveWebViews: [String:FlutterWebViewController?] = [:]
     var windowWebViews: [Int64:WebViewTransport] = [:]
@@ -28,6 +34,14 @@ public class InAppWebViewManager: ChannelDelegate {
         let arguments = call.arguments as? NSDictionary
         
         switch call.method {
+            case "setSharedContentBlockers":
+                guard let paths = arguments?["paths"] as? [String], #available(iOS 11.0, *) else {
+                    result(false)
+                    return
+                }
+                sharedGeneration += 1
+                sharedRequests.append((sharedGeneration, paths, result))
+                processSharedRequests()
             case "getDefaultUserAgent":
                 getDefaultUserAgent(completionHandler: { (value) in
                     result(value)
@@ -63,6 +77,122 @@ public class InAppWebViewManager: ChannelDelegate {
                 result(FlutterMethodNotImplemented)
                 break
         }
+    }
+
+    @available(iOS 11.0, *)
+    func registerSharedContentController(_ controller: WKUserContentController) {
+        guard !sharedDisposed else { return }
+        if !sharedControllers.contains(controller) {
+            sharedControllers.add(controller)
+            sharedLists.forEach { controller.add($0) }
+        }
+    }
+
+    @available(iOS 11.0, *)
+    func isSharedContentController(_ controller: WKUserContentController) -> Bool {
+        return sharedControllers.contains(controller)
+    }
+
+    @available(iOS 11.0, *)
+    private func processSharedRequests() {
+        guard !sharedBusy, !sharedRequests.isEmpty else { return }
+        sharedBusy = true
+        let (generation, paths, result) = sharedRequests.removeFirst()
+        var finished = false
+        func finish(_ success: Bool) {
+            guard !finished else { return }
+            finished = true
+            result(success)
+            self.sharedBusy = false
+            self.processSharedRequests()
+        }
+        guard !sharedDisposed, generation == sharedGeneration else {
+            finish(false)
+            return
+        }
+        var identifiers: [String] = []
+        for path in paths {
+            let url = URL(fileURLWithPath: path)
+            let name = url.lastPathComponent
+            guard path.hasPrefix("/"), name.range(of: "^[0-9a-f]{64}\\.json$", options: .regularExpression) != nil else {
+                finish(false)
+                return
+            }
+            let identifier = "browser1-" + String(name.dropLast(5))
+            guard !identifiers.contains(identifier) else {
+                finish(false)
+                return
+            }
+            identifiers.append(identifier)
+        }
+        guard let store = WKContentRuleListStore.default() else {
+            finish(false)
+            return
+        }
+        var lists: [WKContentRuleList] = []
+        func compileNext(_ index: Int) {
+            guard !self.sharedDisposed, generation == self.sharedGeneration else {
+                finish(false)
+                return
+            }
+            if index == paths.count {
+                let oldLists = self.sharedLists
+                for controller in self.sharedControllers.allObjects {
+                    oldLists.forEach { controller.remove($0) }
+                    lists.forEach { controller.add($0) }
+                }
+                self.sharedLists = lists
+                store.getAvailableContentRuleListIdentifiers { available in
+                    DispatchQueue.main.async {
+                        let obsolete = (available ?? []).filter { $0.hasPrefix("browser1-") && !identifiers.contains($0) }
+                        func prune(_ index: Int) {
+                            guard index < obsolete.count, !self.sharedDisposed, generation == self.sharedGeneration else {
+                                finish(true)
+                                return
+                            }
+                            store.removeContentRuleList(forIdentifier: obsolete[index]) { _ in
+                                DispatchQueue.main.async { prune(index + 1) }
+                            }
+                        }
+                        prune(0)
+                    }
+                }
+                return
+            }
+            store.lookUpContentRuleList(forIdentifier: identifiers[index]) { list, _ in
+                DispatchQueue.main.async {
+                    guard !self.sharedDisposed, generation == self.sharedGeneration else {
+                        finish(false)
+                        return
+                    }
+                    if let list = list {
+                        lists.append(list)
+                        compileNext(index + 1)
+                        return
+                    }
+                    DispatchQueue.global(qos: .utility).async {
+                        let json = try? String(contentsOfFile: paths[index], encoding: .utf8)
+                        DispatchQueue.main.async {
+                            guard !self.sharedDisposed, generation == self.sharedGeneration, let json = json else {
+                                finish(false)
+                                return
+                            }
+                            store.compileContentRuleList(forIdentifier: identifiers[index], encodedContentRuleList: json) { list, _ in
+                                DispatchQueue.main.async {
+                                    guard !self.sharedDisposed, generation == self.sharedGeneration, let list = list else {
+                                        finish(false)
+                                        return
+                                    }
+                                    lists.append(list)
+                                    compileNext(index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compileNext(0)
     }
     
     public func getDefaultUserAgent(completionHandler: @escaping (_ value: String?) -> Void) {
@@ -117,6 +247,10 @@ public class InAppWebViewManager: ChannelDelegate {
     }
     
     public override func dispose() {
+        sharedDisposed = true
+        sharedGeneration += 1
+        sharedLists.removeAll()
+        sharedControllers.removeAllObjects()
         super.dispose()
         let keepAliveWebViewValues = keepAliveWebViews.values
         keepAliveWebViewValues.forEach {(keepAliveWebView: FlutterWebViewController?) in

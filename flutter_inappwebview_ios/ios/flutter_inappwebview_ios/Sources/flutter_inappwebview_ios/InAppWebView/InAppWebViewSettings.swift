@@ -33,6 +33,7 @@ public class InAppWebViewSettings: ISettings<InAppWebView> {
     var horizontalScrollBarEnabled = true
     var resourceCustomSchemes: [String] = []
     var contentBlockers: [[String: [String : Any]]] = []
+    var useSharedContentBlockers = false
     var minimumFontSize = 0
     var useShouldInterceptAjaxRequest = false
     var useOnAjaxReadyStateChange = false

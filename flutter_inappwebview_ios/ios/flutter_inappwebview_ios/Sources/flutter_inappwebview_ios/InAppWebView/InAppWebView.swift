@@ -1459,7 +1459,8 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
             }
         }
         
-        if #available(iOS 11.0, *), newSettingsMap["contentBlockers"] != nil {
+        if #available(iOS 11.0, *), newSettingsMap["contentBlockers"] != nil,
+           plugin?.inAppWebViewManager?.isSharedContentController(configuration.userContentController) != true {
             configuration.userContentController.removeAllContentRuleLists()
             let contentBlockers = newSettings.contentBlockers
             if contentBlockers.count > 0 {
@@ -3789,7 +3790,8 @@ if(window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)] 
         if windowId == nil {
             configuration.userContentController.removeAllPluginScriptMessageHandlers()
             configuration.userContentController.removeAllUserScripts()
-            if #available(iOS 11.0, *) {
+            if #available(iOS 11.0, *),
+               plugin?.inAppWebViewManager?.isSharedContentController(configuration.userContentController) != true {
                 configuration.userContentController.removeAllContentRuleLists()
             }
         } else if let wId = windowId, plugin?.inAppWebViewManager?.windowWebViews[wId] != nil {

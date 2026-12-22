@@ -156,6 +156,7 @@ class InAppWebViewSettings {
   // Raw FlValue* list of content blocker rules (stored for later application)
   // Each rule is a map with "trigger" and "action" keys
   FlValue* contentBlockers = nullptr;
+  bool useSharedContentBlockers = false;
 
   InAppWebViewSettings();
   explicit InAppWebViewSettings(FlValue* map);

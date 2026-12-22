@@ -1,6 +1,8 @@
 #include "in_app_webview_manager.h"
 
 #include <cstring>
+#include <filesystem>
+#include <regex>
 #include <set>
 
 #include "../flutter_inappwebview_linux_plugin_private.h"
@@ -9,14 +11,220 @@
 #include "../types/context_menu.h"
 #include "../utils/flutter.h"
 #include "../utils/log.h"
+#include "../utils/util.h"
 #include "../webview_environment.h"
 #include "in_app_webview.h"
 #include "in_app_webview_settings.h"
 
 namespace flutter_inappwebview_plugin {
 
+class SharedContentFilters : public std::enable_shared_from_this<SharedContentFilters> {
+ public:
+  SharedContentFilters() {
+    auto path = std::string(g_get_user_cache_dir()) + "/flutter_inappwebview/" +
+                resolve_application_id_sanitized() + "/shared_content_filters";
+    std::error_code ec;
+    std::filesystem::create_directories(path, ec);
+    if (!ec) store_ = webkit_user_content_filter_store_new(path.c_str());
+  }
+  ~SharedContentFilters() {
+    for (auto* filter : filters_) webkit_user_content_filter_unref(filter);
+    for (auto* weak : managers_) {
+      g_weak_ref_clear(weak);
+      delete weak;
+    }
+    if (cancel_) g_object_unref(cancel_);
+    if (store_) g_object_unref(store_);
+  }
+  void Shutdown() {
+    active_ = false;
+    ++generation_;
+    if (cancel_) g_cancellable_cancel(cancel_);
+  }
+  void Register(WebKitUserContentManager* manager) {
+    for (auto it = managers_.begin(); it != managers_.end();) {
+      auto* existing = static_cast<WebKitUserContentManager*>(g_weak_ref_get(*it));
+      if (!existing) {
+        g_weak_ref_clear(*it);
+        delete *it;
+        it = managers_.erase(it);
+      } else {
+        bool same = existing == manager;
+        g_object_unref(existing);
+        if (same) return;
+        ++it;
+      }
+    }
+    auto* weak = new GWeakRef;
+    g_weak_ref_init(weak, G_OBJECT(manager));
+    managers_.push_back(weak);
+    for (auto* filter : filters_) webkit_user_content_manager_add_filter(manager, filter);
+  }
+  void Set(FlMethodCall* call) {
+    ++generation_;
+    if (cancel_) {
+      g_cancellable_cancel(cancel_);
+      g_object_unref(cancel_);
+    }
+    cancel_ = g_cancellable_new();
+    FlValue* args = fl_method_call_get_args(call);
+    FlValue* paths = args && fl_value_get_type(args) == FL_VALUE_TYPE_MAP
+                         ? fl_value_lookup_string(args, "paths") : nullptr;
+    if (!paths || fl_value_get_type(paths) != FL_VALUE_TYPE_LIST || !store_) {
+      Respond(call, false);
+      return;
+    }
+    auto* request = new Request{shared_from_this(), generation_,
+                                FL_METHOD_CALL(g_object_ref(call))};
+    std::set<std::string> seen;
+    static const std::regex name_pattern("^[0-9a-f]{64}\\.json$");
+    for (size_t i = 0; i < fl_value_get_length(paths); ++i) {
+      FlValue* value = fl_value_get_list_value(paths, i);
+      if (!value || fl_value_get_type(value) != FL_VALUE_TYPE_STRING) {
+        Finish(request, false);
+        return;
+      }
+      std::string path = fl_value_get_string(value);
+      std::string name = std::filesystem::path(path).filename().string();
+      if (!g_utf8_validate(path.c_str(), -1, nullptr) ||
+          !g_path_is_absolute(path.c_str()) || !std::regex_match(name, name_pattern) ||
+          !seen.insert(name).second) {
+        Finish(request, false);
+        return;
+      }
+      request->paths.push_back(path);
+      request->ids.push_back("browser1-" + name.substr(0, 64));
+    }
+    Next(request);
+  }
+
+ private:
+  struct Request {
+    std::shared_ptr<SharedContentFilters> state;
+    uint64_t generation;
+    FlMethodCall* call;
+    std::vector<std::string> paths;
+    std::vector<std::string> ids;
+    std::vector<WebKitUserContentFilter*> filters;
+    size_t index = 0;
+    ~Request() {
+      for (auto* filter : filters) webkit_user_content_filter_unref(filter);
+      g_object_unref(call);
+    }
+  };
+  static void Respond(FlMethodCall* call, bool result) {
+    g_autoptr(FlValue) value = fl_value_new_bool(result);
+    fl_method_call_respond_success(call, value, nullptr);
+  }
+  static void Finish(Request* request, bool success) {
+    Respond(request->call, success);
+    delete request;
+  }
+  static bool Current(Request* request) {
+    return request->state->active_ && request->generation == request->state->generation_;
+  }
+  static void Next(Request* request) {
+    if (!Current(request)) return Finish(request, false);
+    auto& state = *request->state;
+    if (request->index == request->paths.size()) {
+      for (auto it = state.managers_.begin(); it != state.managers_.end();) {
+        auto* manager = static_cast<WebKitUserContentManager*>(g_weak_ref_get(*it));
+        if (!manager) {
+          g_weak_ref_clear(*it);
+          delete *it;
+          it = state.managers_.erase(it);
+          continue;
+        }
+        for (auto* filter : state.filters_) webkit_user_content_manager_remove_filter(manager, filter);
+        for (auto* filter : request->filters) webkit_user_content_manager_add_filter(manager, filter);
+        g_object_unref(manager);
+        ++it;
+      }
+      for (auto* filter : state.filters_) webkit_user_content_filter_unref(filter);
+      state.filters_ = std::move(request->filters);
+      state.Prune(request->ids);
+      return Finish(request, true);
+    }
+    webkit_user_content_filter_store_load(
+        state.store_, request->ids[request->index].c_str(), state.cancel_,
+        [](GObject* source, GAsyncResult* result, gpointer data) {
+          auto* request = static_cast<Request*>(data);
+          GError* error = nullptr;
+          auto* filter = webkit_user_content_filter_store_load_finish(
+              WEBKIT_USER_CONTENT_FILTER_STORE(source), result, &error);
+          if (!Current(request)) {
+            if (filter) webkit_user_content_filter_unref(filter);
+            if (error) g_error_free(error);
+            return Finish(request, false);
+          }
+          if (filter) {
+            if (error) g_error_free(error);
+            request->filters.push_back(filter);
+            ++request->index;
+            return Next(request);
+          }
+          if (error) g_error_free(error);
+          auto& state = *request->state;
+          g_autoptr(GFile) file = g_file_new_for_path(request->paths[request->index].c_str());
+          webkit_user_content_filter_store_save_from_file(
+              state.store_, request->ids[request->index].c_str(), file, state.cancel_,
+              [](GObject* source, GAsyncResult* result, gpointer data) {
+                auto* request = static_cast<Request*>(data);
+                GError* error = nullptr;
+                auto* filter = webkit_user_content_filter_store_save_from_file_finish(
+                    WEBKIT_USER_CONTENT_FILTER_STORE(source), result, &error);
+                if (error) g_error_free(error);
+                if (!Current(request) || !filter) {
+                  if (filter) webkit_user_content_filter_unref(filter);
+                  return Finish(request, false);
+                }
+                request->filters.push_back(filter);
+                ++request->index;
+                Next(request);
+              }, request);
+        }, request);
+  }
+  struct PruneRequest {
+    std::shared_ptr<SharedContentFilters> state;
+    uint64_t generation;
+    std::set<std::string> retained;
+  };
+  void Prune(const std::vector<std::string>& ids) {
+    auto* request = new PruneRequest{shared_from_this(), generation_,
+                                     std::set<std::string>(ids.begin(), ids.end())};
+    webkit_user_content_filter_store_fetch_identifiers(
+        store_, cancel_, [](GObject* source, GAsyncResult* result, gpointer data) {
+          std::unique_ptr<PruneRequest> request(static_cast<PruneRequest*>(data));
+          g_auto(GStrv) names = webkit_user_content_filter_store_fetch_identifiers_finish(
+              WEBKIT_USER_CONTENT_FILTER_STORE(source), result);
+          auto& state = *request->state;
+          if (!state.active_ || state.generation_ != request->generation || !names) return;
+          static const std::regex own("^browser1-[0-9a-f]{64}$");
+          for (size_t i = 0; names[i]; ++i) {
+            if (std::regex_match(names[i], own) && !request->retained.count(names[i])) {
+              webkit_user_content_filter_store_remove(
+                  state.store_, names[i], state.cancel_,
+                  [](GObject* source, GAsyncResult* result, gpointer) {
+                    GError* error = nullptr;
+                    webkit_user_content_filter_store_remove_finish(
+                        WEBKIT_USER_CONTENT_FILTER_STORE(source), result, &error);
+                    if (error) g_error_free(error);
+                  }, nullptr);
+            }
+          }
+        }, request);
+  }
+  WebKitUserContentFilterStore* store_ = nullptr;
+  GCancellable* cancel_ = nullptr;
+  bool active_ = true;
+  uint64_t generation_ = 0;
+  std::vector<WebKitUserContentFilter*> filters_;
+  std::vector<GWeakRef*> managers_;
+};
+
 InAppWebViewManager::InAppWebViewManager(PluginInstance* plugin)
     : plugin_(plugin), registrar_(plugin->registrar()) {
+  shared_content_filters_ = std::make_shared<SharedContentFilters>();
   texture_registrar_ = plugin->textureRegistrar();
   messenger_ = plugin->messenger();
 
@@ -34,6 +242,7 @@ FlPluginRegistrar* InAppWebViewManager::registrar() const {
 }
 
 InAppWebViewManager::~InAppWebViewManager() {
+  shared_content_filters_->Shutdown();
   platform_views_.clear();
   
   keepAliveWebViews_.clear();
@@ -45,6 +254,10 @@ InAppWebViewManager::~InAppWebViewManager() {
     g_object_unref(method_channel_);
     method_channel_ = nullptr;
   }
+}
+
+void InAppWebViewManager::RegisterSharedContentManager(WebKitUserContentManager* manager) {
+  shared_content_filters_->Register(manager);
 }
 
 CustomPlatformView* InAppWebViewManager::GetPlatformView(int64_t texture_id) const {
@@ -63,6 +276,11 @@ void InAppWebViewManager::HandleMethodCall(FlMethodChannel* channel, FlMethodCal
 
 void InAppWebViewManager::HandleMethodCallImpl(FlMethodCall* method_call) {
   const gchar* method = fl_method_call_get_name(method_call);
+
+  if (strcmp(method, "setSharedContentBlockers") == 0) {
+    shared_content_filters_->Set(method_call);
+    return;
+  }
 
   if (strcmp(method, "createInAppWebView") == 0) {
     CreateInAppWebView(method_call);

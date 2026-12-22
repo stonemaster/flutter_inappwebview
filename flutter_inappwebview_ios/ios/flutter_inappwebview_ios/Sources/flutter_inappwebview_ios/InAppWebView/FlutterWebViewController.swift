@@ -79,6 +79,9 @@ public class FlutterWebViewController: NSObject, FlutterPlatformView, Disposable
         myView!.addSubview(webView!)
 
         webView!.settings = settings
+        if #available(iOS 11.0, *), settings.useSharedContentBlockers {
+            plugin.inAppWebViewManager?.registerSharedContentController(webView!.configuration.userContentController)
+        }
         webView!.prepare()
         webView!.windowCreated = true
     }
@@ -109,7 +112,8 @@ public class FlutterWebViewController: NSObject, FlutterPlatformView, Disposable
         let initialData = params["initialData"] as? [String: String?]
         
         if windowId == nil {
-            if #available(iOS 11.0, *) {
+            if #available(iOS 11.0, *),
+               webView.plugin?.inAppWebViewManager?.isSharedContentController(webView.configuration.userContentController) != true {
                 webView.configuration.userContentController.removeAllContentRuleLists()
                 if let contentBlockers = webView.settings?.contentBlockers, contentBlockers.count > 0 {
                     do {

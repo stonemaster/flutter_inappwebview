@@ -240,6 +240,10 @@ InAppWebView::InAppWebView(FlPluginRegistrar* registrar, FlBinaryMessenger* mess
     : plugin_(params.plugin), registrar_(registrar), messenger_(messenger), gtk_window_(params.gtkWindow), fl_view_(params.flView), manager_(params.manager), id_(id), settings_(params.initialSettings),
       initial_user_scripts_(params.initialUserScripts) {
   js_bridge_secret_ = GenerateRandomSecret();
+
+  if (!manager_ && plugin_ && settings_ && settings_->useSharedContentBlockers) {
+    manager_ = plugin_->inAppWebViewManager;
+  }
   
   if (params.windowId.has_value()) {
     window_id_ = params.windowId.value();
@@ -897,7 +901,9 @@ void InAppWebView::InitWebView(const InAppWebViewCreationParams& params) {
 
   // Create content blocker handler for Safari-style content blocking rules
   WebKitUserContentManager* content_manager = webkit_web_view_get_user_content_manager(webview_);
-  if (content_manager != nullptr) {
+  if (content_manager != nullptr && settings_ && settings_->useSharedContentBlockers && manager_) {
+    manager_->RegisterSharedContentManager(content_manager);
+  } else if (content_manager != nullptr && (!settings_ || !settings_->useSharedContentBlockers)) {
     content_blocker_handler_ = std::make_unique<ContentBlockerHandler>(content_manager);
   }
 }
@@ -2757,6 +2763,10 @@ FlValue* InAppWebView::getSettings() const {
 void InAppWebView::setSettings(const std::shared_ptr<InAppWebViewSettings> newSettings,
                                FlValue* newSettingsMap) {
   if (newSettings && webview_) {
+    // This is a creation-time choice; related popup views inherit it.
+    if (settings_) {
+      newSettings->useSharedContentBlockers = settings_->useSharedContentBlockers;
+    }
     // Check if contentBlockers changed
     FlValue* newContentBlockers = newSettings->contentBlockers;
 

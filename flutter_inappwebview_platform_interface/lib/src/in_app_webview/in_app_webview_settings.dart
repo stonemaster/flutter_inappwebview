@@ -356,6 +356,11 @@ class InAppWebViewSettings_ {
   @ExchangeableObjectProperty(deserializer: _deserializeContentBlockers)
   List<ContentBlocker>? contentBlockers;
 
+  ///Opt into the manager's shared, precompiled WebKit filters at creation.
+  ///These replace per-view [contentBlockers] for the lifetime of the view.
+  @SupportedPlatforms(platforms: [IOSPlatform(available: "11.0"), LinuxPlatform()])
+  bool? useSharedContentBlockers;
+
   ///Sets the content mode that the WebView needs to use when loading and rendering a webpage. The default value is [UserPreferredContentMode.RECOMMENDED].
   @SupportedPlatforms(
     platforms: [
@@ -3356,6 +3361,7 @@ as it can cause framerate drops on animations in Android 9 and lower (see [Hybri
     this.horizontalScrollBarEnabled = true,
     this.resourceCustomSchemes = const [],
     this.contentBlockers = const [],
+    this.useSharedContentBlockers = false,
     this.preferredContentMode = UserPreferredContentMode_.RECOMMENDED,
     this.useShouldInterceptAjaxRequest,
     this.useOnAjaxReadyStateChange,

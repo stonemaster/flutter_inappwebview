@@ -216,6 +216,7 @@ InAppWebViewSettings::InAppWebViewSettings(FlValue* map) : InAppWebViewSettings(
   itpEnabled = get_fl_map_value(map, "itpEnabled", itpEnabled);
 
   // === Content Blockers ===
+  useSharedContentBlockers = get_fl_map_value(map, "useSharedContentBlockers", false);
   // Store the raw FlValue for later use by ContentBlockerHandler
   if (fl_map_contains_not_null(map, "contentBlockers")) {
     FlValue* blockers = fl_value_lookup_string(map, "contentBlockers");
@@ -489,6 +490,7 @@ void InAppWebViewSettings::applyWpePlatformSettings(void* display_ptr) const {
 
 FlValue* InAppWebViewSettings::toFlValue() const {
   return to_fl_map({
+      {"useSharedContentBlockers", make_fl_value(useSharedContentBlockers)},
       // === Event flags ===
       {"useShouldOverrideUrlLoading", make_fl_value(useShouldOverrideUrlLoading)},
       {"useOnLoadResource", make_fl_value(useOnLoadResource)},
