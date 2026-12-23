@@ -28,6 +28,9 @@ namespace flutter_inappwebview_plugin
 
     inline static const std::string VAR_JAVASCRIPT_BRIDGE_BRIDGE_SECRET = "$IN_APP_WEBVIEW_JAVASCRIPT_BRIDGE_BRIDGE_SECRET";
 
+    // Native replies are evaluated in the top window. Use a unique key across frames
+    // and navigations, not a frame-local timer ID. A frame without top access can
+    // still post a notification but must not request a reply.
     static std::string JAVASCRIPT_BRIDGE_JS_SOURCE()
     {
       return "window." + get_JAVASCRIPT_BRIDGE_NAME() + " = {}; \
@@ -36,10 +39,8 @@ namespace flutter_inappwebview_plugin
           var bridgeSecret = '" + VAR_JAVASCRIPT_BRIDGE_BRIDGE_SECRET + "';\
           var origin = '';\
           var requestUrl = '';\
-          var isMainFrame = false;\
           var _JSON_stringify;\
           var _Array_slice;\
-          var _setTimeout;\
           var _Promise;\
           var _postMessage;\
           try {\
@@ -49,13 +50,9 @@ namespace flutter_inappwebview_plugin
             requestUrl = window.location.href;\
           } catch (_) {}\
           try {\
-            isMainFrame = window === window.top;\
-          } catch (_) {}\
-          try {\
             _JSON_stringify = window.JSON.stringify;\
             _Array_slice = window.Array.prototype.slice;\
             _Array_slice.call = window.Function.prototype.call;\
-            _setTimeout = window.setTimeout;\
             _Promise = window.Promise;\
             _postMessage = window.chrome.webview.postMessage;\
           } catch (_) { return; }\
@@ -63,20 +60,42 @@ namespace flutter_inappwebview_plugin
             try {\
               requestUrl = window.location.href;\
             } catch (_) {}\
-            var _callHandlerID = _setTimeout(function() {}); \
-            _postMessage({ 'name': 'callHandler', 'body': {\
-              'handlerName': arguments[0],\
-              '_callHandlerID' : _callHandlerID,\
-              '_bridgeSecret': bridgeSecret,\
-              'origin': origin,\
-              'requestUrl': requestUrl,\
-              'args' : _JSON_stringify(_Array_slice.call(arguments, 1))}\
-            });\
-            return new _Promise(function(resolve, reject) { \
+            var replies, slot, id = '';\
+            var promise = new _Promise(function(resolve, reject) {\
               try {\
-                (isMainFrame ? window : window.top)." + get_JAVASCRIPT_BRIDGE_NAME() + "[_callHandlerID] = { resolve: resolve, reject : reject };\
-              } catch(e) { resolve(); }\
+                replies = window.top." + get_JAVASCRIPT_BRIDGE_NAME() + ";\
+                var bytes = window.crypto.getRandomValues(new Uint8Array(16));\
+                var key = '';\
+                for (var i = 0; i < bytes.length; i++) key += ('0' + bytes[i].toString(16)).slice(-2);\
+                if (!(key in replies)) {\
+                  slot = {resolve: resolve, reject: reject};\
+                  replies[key] = slot;\
+                  id = key;\
+                  return;\
+                }\
+              } catch (_) {}\
+              resolve();\
             });\
+            promise.cancel = function() {\
+              if (id && replies[id] === slot) {\
+                delete replies[id];\
+                slot.resolve();\
+              }\
+            };\
+            try {\
+              _postMessage({ 'name': 'callHandler', 'body': {\
+                'handlerName': arguments[0],\
+                '_callHandlerID': id,\
+                '_bridgeSecret': bridgeSecret,\
+                'origin': origin,\
+                'requestUrl': requestUrl,\
+                'args': _JSON_stringify(_Array_slice.call(arguments, 1))\
+              }});\
+            } catch (error) {\
+              promise.cancel();\
+              throw error;\
+            }\
+            return promise;\
           };\
         })(window);";
     }

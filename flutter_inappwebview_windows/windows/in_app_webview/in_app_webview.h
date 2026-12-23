@@ -2,6 +2,7 @@
 #define FLUTTER_INAPPWEBVIEW_PLUGIN_IN_APP_WEBVIEW_H_
 
 #include <functional>
+#include <memory>
 #include <WebView2.h>
 #include <wil/com.h>
 #include <windows.ui.composition.desktop.h>
@@ -256,6 +257,9 @@ namespace flutter_inappwebview_plugin
 
     const std::string expectedBridgeSecret = get_uuid();
     bool javaScriptBridgeEnabled = true;
+    // Platform-thread callbacks may outlive the channel. Only the view owns
+    // this token; a pending reply must not keep the view alive.
+    std::shared_ptr<void> jsLifetime_ = std::make_shared<int>(0);
     std::map<UINT64, std::shared_ptr<NavigationAction>> navigationActions_ = {};
     std::shared_ptr<NavigationAction> lastNavigationAction_;
     bool isLoading_ = false;

@@ -247,16 +247,17 @@ public class JavaScriptBridgeJS {
             "};";
   }
 
+  // Native replies are evaluated in the top window. Use a unique key across frames
+  // and navigations, not a frame-local timer ID. A frame without top access can
+  // still post a notification but must not request a reply.
   public static String JAVASCRIPT_BRIDGE_JS_SOURCE() {
-    return "if (window." + get_JAVASCRIPT_BRIDGE_NAME() + " != null) {" +
-            "  (function(window) {" +
+    return "(function(window) {" +
             "    var bridgeSecret = '" + VAR_JAVASCRIPT_BRIDGE_BRIDGE_SECRET + "';" +
             "    var origin = '';" +
             "    var requestUrl = '';" +
             "    var isMainFrame = false;" +
             "    var _JSON_stringify;" +
             "    var _Array_slice;" +
-            "    var _setTimeout;" +
             "    var _Promise;" +
             "    var _javaInjectedObject;" +
             "    try {" +
@@ -272,85 +273,58 @@ public class JavaScriptBridgeJS {
             "      _JSON_stringify = window.JSON.stringify;" +
             "      _Array_slice = window.Array.prototype.slice;" +
             "      _Array_slice.call = window.Function.prototype.call;" +
-            "      _setTimeout = window.setTimeout;" +
             "      _Promise = window.Promise;" +
             "      _javaInjectedObject = window." + get_JAVASCRIPT_BRIDGE_NAME() + ";" +
+            "      if (_javaInjectedObject == null) {" +
+            "        if (isMainFrame) return;" +
+            "        _javaInjectedObject = window.top." + get_JAVASCRIPT_BRIDGE_NAME() + ";" +
+            "        if (!_javaInjectedObject) return;" +
+            "        window." + get_JAVASCRIPT_BRIDGE_NAME() + " = {};" +
+            "      }" +
             "    } catch (_) { return; }" +
             "    window." + get_JAVASCRIPT_BRIDGE_NAME() + ".callHandler = function() {" +
             "      try {" +
             "        requestUrl = window.location.href;" +
             "      } catch (_) {}" +
-            "      var _callHandlerID = _setTimeout(function(){});" +
-            "      _javaInjectedObject._callHandler(_JSON_stringify({" +
-            "        'handlerName': arguments[0]," +
-            "        '_callHandlerID': _callHandlerID," +
-            "        '_bridgeSecret': bridgeSecret," +
-            "        'origin': origin," +
-            "        'requestUrl': requestUrl," +
-            "        'isMainFrame': isMainFrame," +
-            "        'args': _JSON_stringify(_Array_slice.call(arguments, 1))" +
-            "      }));" +
-            "      return new _Promise(function(resolve, reject) {" +
+            "      var replies, slot, id = '';" +
+            "      var promise = new _Promise(function(resolve, reject) {" +
             "        try {" +
-            "          (isMainFrame ? window : window.top)." + get_JAVASCRIPT_BRIDGE_NAME() + "[_callHandlerID] = {resolve: resolve, reject: reject};" +
-            "        } catch(e) { resolve(); }" +
+            "          replies = window.top." + get_JAVASCRIPT_BRIDGE_NAME() + ";" +
+            "          var bytes = window.crypto.getRandomValues(new Uint8Array(16));" +
+            "          var key = '';" +
+            "          for (var i = 0; i < bytes.length; i++) key += ('0' + bytes[i].toString(16)).slice(-2);" +
+            "          if (!(key in replies)) {" +
+            "            slot = {resolve: resolve, reject: reject};" +
+            "            replies[key] = slot;" +
+            "            id = key;" +
+            "            return;" +
+            "          }" +
+            "        } catch (_) {}" +
+            "        resolve();" +
             "      });" +
-            "    };" +
-            "  })(window);" +
-            "}" +
-            "if (window.top != null && window.top !== window && window." + get_JAVASCRIPT_BRIDGE_NAME() + " == null) {" +
-            "  window." + get_JAVASCRIPT_BRIDGE_NAME() + " = {};" +
-            "  (function(window) {" +
-            "    var bridgeSecret = '" + VAR_JAVASCRIPT_BRIDGE_BRIDGE_SECRET + "';" +
-            "    var origin = '';" +
-            "    var requestUrl = '';" +
-            "    var isMainFrame = false;" +
-            "    var _JSON_stringify;" +
-            "    var _Array_slice;" +
-            "    var _setTimeout;" +
-            "    var _Promise;" +
-            "    var _javaInjectedObject;" +
-            "    try {" +
-            "      origin = window.location.origin;" +
-            "    } catch (_) {}" +
-            "    try {" +
-            "      requestUrl = window.location.href;" +
-            "    } catch (_) {}" +
-            "    try {" +
-            "      isMainFrame = window === window.top;" +
-            "    } catch (_) {}" +
-            "    try {" +
-            "      _JSON_stringify = window.JSON.stringify;" +
-            "      _Array_slice = window.Array.prototype.slice;" +
-            "      _Array_slice.call = window.Function.prototype.call;" +
-            "      _setTimeout = window.setTimeout;" +
-            "      _Promise = window.Promise;" +
-            "      _javaInjectedObject = window.top." + get_JAVASCRIPT_BRIDGE_NAME() + ";" +
-            "    } catch (_) { return; }" +
-            "    window." + get_JAVASCRIPT_BRIDGE_NAME() + ".callHandler = function() {" +
-            "      try {" +
-            "        requestUrl = window.location.href;" +
-            "      } catch (_) {}" +
-            "      var _callHandlerID = _setTimeout(function(){});" +
+            "      promise.cancel = function() {" +
+            "        if (id && replies[id] === slot) {" +
+            "          delete replies[id];" +
+            "          slot.resolve();" +
+            "        }" +
+            "      };" +
             "      try {" +
             "        _javaInjectedObject._callHandler(_JSON_stringify({" +
             "          'handlerName': arguments[0]," +
-            "          '_callHandlerID': _callHandlerID," +
+            "          '_callHandlerID': id," +
             "          '_bridgeSecret': bridgeSecret," +
             "          'origin': origin," +
             "          'requestUrl': requestUrl," +
             "          'isMainFrame': isMainFrame," +
             "          'args': _JSON_stringify(_Array_slice.call(arguments, 1))" +
             "        }));" +
-            "        return new _Promise(function(resolve, reject) {" +
-            "          _javaInjectedObject[_callHandlerID] = {resolve: resolve, reject: reject};" +
-            "        });" +
             "      } catch (error) {" +
-            "        return new _Promise(function(resolve, reject) { resolve(); });" +
+            "        promise.cancel();" +
+            "        throw error;" +
             "      }" +
+            "      return promise;" +
             "    };" +
-            "  })(window);" +
-            "}" +
+            "})(window);" +
             "if (window." + get_JAVASCRIPT_BRIDGE_NAME() + " != null) {" +
             "  " + UTIL_JS_SOURCE() +
             "}";

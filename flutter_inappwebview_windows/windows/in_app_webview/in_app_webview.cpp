@@ -2307,9 +2307,14 @@ namespace flutter_inappwebview_plugin
       return;
     }
 
+    const std::weak_ptr<void> lifetime = jsLifetime_;
     userContentController->createContentWorld(contentWorld,
       [=](const int& contextId)
       {
+        if (lifetime.expired()) {
+          if (completionHandler) completionHandler("null");
+          return;
+        }
         nlohmann::json parameters = {
           {"expression", source},
           { "returnByValue", true }
@@ -2320,7 +2325,7 @@ namespace flutter_inappwebview_plugin
         }
 
         auto hr = webView->CallDevToolsProtocolMethod(L"Runtime.evaluate", utf8_to_wide(parameters.dump()).c_str(), Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
-          [this, completionHandler](HRESULT errorCode, LPCWSTR returnObjectAsJson)
+          [this, lifetime, completionHandler](HRESULT errorCode, LPCWSTR returnObjectAsJson)
           {
             nlohmann::json result;
             if (succeededOrLog(errorCode)) {
@@ -2333,7 +2338,7 @@ namespace flutter_inappwebview_plugin
                   (result["value"].is_null() ? exceptionDetails["text"].get<std::string>() : result["value"].dump());
                 result = nlohmann::json{};
                 debugLog(exceptionDetails.dump());
-                if (channelDelegate) {
+                if (!lifetime.expired() && channelDelegate) {
                   channelDelegate->onConsoleMessage(errorMessage, 3);
                 }
               }
@@ -3940,7 +3945,8 @@ namespace flutter_inappwebview_plugin
 
           auto handlerName = body.at("handlerName").get<std::string>();
           auto bridgeSecret = body.contains("_bridgeSecret") && body.at("_bridgeSecret").is_string() ? body.at("_bridgeSecret").get<std::string>() : "";
-          auto callHandlerID = body.contains("_callHandlerID") && body.at("_callHandlerID").is_number_integer() ? body.at("_callHandlerID").get<int64_t>() : 0;
+          auto key = body.contains("_callHandlerID") && body.at("_callHandlerID").is_string() ? body.at("_callHandlerID").get<std::string>() : "";
+          const std::string callHandlerID = key.size() == 32 && key.find_first_not_of("0123456789abcdef") == std::string::npos ? "'" + key + "'" : "";
           auto origin = body.contains("origin") && body.at("origin").is_string() ? body.at("origin").get<std::string>() : "";
           auto requestUrl = body.contains("requestUrl") && body.at("requestUrl").is_string() ? body.at("requestUrl").get<std::string>() : "";
           auto handlerArgs = body.contains("args") && body.at("args").is_string() ? body.at("args").get<std::string>() : "";
@@ -3956,11 +3962,13 @@ namespace flutter_inappwebview_plugin
             return S_OK;
           }
 
-          auto resolveInternalHandler = [this, callHandlerID]()
+          const std::weak_ptr<void> lifetime = jsLifetime_;
+          auto resolveInternalHandler = [this, lifetime, callHandlerID]()
             {
-              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
-                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].resolve(null); \
-                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
+              if (callHandlerID.empty() || lifetime.expired()) return;
+              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "] != null) { \
+                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "].resolve(null); \
+                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "]; \
                     }", ContentWorld::page(), nullptr);
             };
 
@@ -4103,44 +4111,29 @@ namespace flutter_inappwebview_plugin
             return S_OK;
           }
 
-          /*
-          boolean isInternalHandler = true;
-          switch (handlerName) {
-          default:
-            isInternalHandler = false;
-            break;
-          }
-
-          if (isInternalHandler) {
-            evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
-                window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].resolve(); \
-                delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
-              }", ContentWorld::page(), nullptr);
-            return S_OK;
-          }
-          */
-
           auto callback = std::make_unique<WebViewChannelDelegate::CallJsHandlerCallback>();
-          callback->defaultBehaviour = [this, callHandlerID](const std::optional<const flutter::EncodableValue*> response)
+          callback->defaultBehaviour = [this, lifetime, callHandlerID](const std::optional<const flutter::EncodableValue*> response)
             {
+              if (callHandlerID.empty() || lifetime.expired()) return;
               std::string json = "null";
               if (response.has_value() && !response.value()->IsNull()) {
                 json = std::get<std::string>(*(response.value()));
               }
 
-              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
-                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].resolve(" + json + "); \
-                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
+              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "] != null) { \
+                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "].resolve(" + json + "); \
+                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "]; \
                     }", ContentWorld::page(), nullptr);
             };
-          callback->error = [this, callHandlerID](const std::string& error_code, const std::string& error_message, const flutter::EncodableValue* error_details)
+          callback->error = [this, lifetime, callHandlerID](const std::string& error_code, const std::string& error_message, const flutter::EncodableValue* error_details)
             {
+              if (callHandlerID.empty() || lifetime.expired()) return;
               auto errorMessage = error_code + ", " + error_message;
               debugLog(errorMessage);
 
-              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "] != null) { \
-                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "].reject(new Error('" + replace_all_copy(errorMessage, "\'", "\\'") + "')); \
-                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + std::to_string(callHandlerID) + "]; \
+              evaluateJavascript("if (window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "] != null) { \
+                      window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "].reject(new Error('" + replace_all_copy(errorMessage, "\'", "\\'") + "')); \
+                      delete window." + JavaScriptBridgeJS::get_JAVASCRIPT_BRIDGE_NAME() + "[" + callHandlerID + "]; \
                     }", ContentWorld::page(), nullptr);
             };
 
@@ -4158,6 +4151,7 @@ namespace flutter_inappwebview_plugin
 
   InAppWebView::~InAppWebView()
   {
+    jsLifetime_.reset();
     debugLog("dealloc InAppWebView");
     userContentController = nullptr;
     if (webView) {

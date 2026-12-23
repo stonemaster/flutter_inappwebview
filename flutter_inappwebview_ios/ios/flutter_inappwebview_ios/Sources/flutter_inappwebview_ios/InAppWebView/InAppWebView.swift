@@ -3376,9 +3376,14 @@ public class InAppWebView: WKWebView, UIScrollViewDelegate, WKUIDelegate,
                     break
             }
             
-            let _callHandlerID = body["_callHandlerID"] as? Int64 ?? 0
-            
+            let key = body["_callHandlerID"] as? String ?? ""
+            let hasReply = key.utf8.count == 32 && key.utf8.allSatisfy {
+                (48...57).contains($0) || (97...102).contains($0)
+            }
+            let _callHandlerID = "'\(key)'"
+
             if isInternalHandler {
+                guard hasReply else { return }
                 evaluateJavaScript("""
 if(window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)] != null) {
     window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)].resolve();
@@ -3392,6 +3397,7 @@ if(window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)] 
             
             let callback = WebViewChannelDelegate.CallJsHandlerCallback()
             callback.defaultBehaviour = { (response: Any?) in
+                guard hasReply else { return }
                 var json = "null"
                 if let r = response as? String {
                     json = r
@@ -3405,6 +3411,7 @@ if(window.\(JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME())[\(_callHandlerID)] 
 """, completionHandler: nil)
             }
             callback.error = { (code: String, message: String?, details: Any?) in
+                guard hasReply else { return }
                 let errorMessage = code + (message != nil ? ", " + (message ?? "") : "")
                 print(errorMessage)
                 

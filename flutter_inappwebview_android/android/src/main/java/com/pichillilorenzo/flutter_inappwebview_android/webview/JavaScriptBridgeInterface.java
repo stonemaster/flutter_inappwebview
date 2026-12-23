@@ -71,7 +71,8 @@ public class JavaScriptBridgeInterface {
 
     final String handlerName = data.optString("handlerName");
     final String bridgeSecret = data.optString("_bridgeSecret");
-    final Integer _callHandlerID = data.optInt("_callHandlerID");
+    final String replyKey = data.optString("_callHandlerID");
+    final String _callHandlerID = replyKey.matches("[0-9a-f]{32}") ? JSONObject.quote(replyKey) : null;
     final String origin = data.optString("origin");
     final String requestUrl = data.optString("requestUrl");
     final Boolean isMainFrame = data.optBoolean("isMainFrame");
@@ -182,7 +183,7 @@ public class JavaScriptBridgeInterface {
         }
 
         if (isInternalHandler) {
-          if (inAppWebView != null) {
+          if (inAppWebView != null && _callHandlerID != null) {
             String sourceCode = "if (window." + JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME() + "[" + _callHandlerID + "] != null) { " +
                     "window." + JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME() + "[" + _callHandlerID + "].resolve(); " +
                     "delete window." + JavaScriptBridgeJS.get_JAVASCRIPT_BRIDGE_NAME() + "[" + _callHandlerID + "]; " +
@@ -199,7 +200,7 @@ public class JavaScriptBridgeInterface {
           inAppWebView.channelDelegate.onCallJsHandler(handlerName, data, new WebViewChannelDelegate.CallJsHandlerCallback() {
             @Override
             public void defaultBehaviour(@Nullable Object json) {
-              if (inAppWebView == null) {
+              if (inAppWebView == null || _callHandlerID == null) {
                 // The webview has already been disposed, ignore.
                 return;
               }
@@ -215,7 +216,7 @@ public class JavaScriptBridgeInterface {
               String message = errorCode + ((errorMessage != null) ? ", " + errorMessage : "");
               Log.e(LOG_TAG, message);
 
-              if (inAppWebView == null) {
+              if (inAppWebView == null || _callHandlerID == null) {
                 // The webview has already been disposed, ignore.
                 return;
               }
